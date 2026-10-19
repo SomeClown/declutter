@@ -90,7 +90,10 @@ def main():
 
     # -- Stage 1 and 2: probe, survey --------------------------------------
     run(f"{S}/probe.py", T, "--work", W)
-    run(f"{S}/survey.py", T, "--work", W)
+    w(f"{T}/Library/app.db", b"app-managed" * 50)       # excluded tree: never inventoried
+    run(f"{S}/survey.py", T, "--work", W, "--exclude", "Library")
+    assert "Library/" not in open(f"{W}/manifest.tsv").read(), "excluded tree was inventoried"
+    assert "Library" not in open(f"{W}/toplevel.tsv").read(), "excluded tree in toplevel.tsv"
 
     summary = json.load(open(f"{W}/summary.json"))
     assert summary["duplicate_groups"] == 1, summary
@@ -119,6 +122,7 @@ def main():
         f.write("vault\t1Password Export.1pif\t\tpassword export\n")
         f.write("vault\tDomain Transfer.rtf\t\tEPP codes\n")
         f.write("keep\tConsent.txt\t\tnot a secret\n")
+        f.write("keep\tLibrary\t\texcluded from the survey; must still be a valid row\n")
         f.write("move\tNest\tOld/Nest\tnests as Old/Nest/Nest; executor must warn\n")
 
     # -- Rule: a dry run changes nothing -----------------------------------

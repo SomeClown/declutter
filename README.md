@@ -7,6 +7,10 @@ category set for *that* folder, writes a plain TSV plan you edit and approve, ex
 logged renames only, and then proves by manifest that nothing was lost. It never deletes: "delete"
 means "stage in a review folder for you to empty."
 
+## Excluding app-managed trees
+
+`survey.py <target> --work <work> --exclude Library --exclude .Trash` leaves those top-level entries out of the inventory; `verify.py` reads the same list back from `summary.json`. Use it for trees the plan will never touch, such as `~/Library`, when the target is a home directory.
+
 ## Pipeline
 
 | Stage | Component | Changes anything? |

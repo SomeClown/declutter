@@ -142,6 +142,10 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target")
     ap.add_argument("--work", required=True)
+    ap.add_argument("--exclude", action="append", default=[], metavar="NAME",
+                    help="top-level entry to leave out of the inventory entirely "
+                         "(repeatable; for app-managed trees such as Library that the "
+                         "plan will never touch)")
     ap.add_argument("--hash-max-mb", type=int, default=500,
                     help="skip hashing files larger than this (default 500)")
     # Accepted for compatibility; env and git contents are always left unhashed.
@@ -169,9 +173,18 @@ def main():
     # pipeline's own artifacts never show up in the inventory.
     work_abs = os.path.abspath(a.work)
 
+    # Excluded top-level entries are invisible to the whole pipeline: not
+    # walked, not hashed, not listed. verify.py reads the same list back from
+    # summary.json so the two inventories stay comparable.
+    excluded = {os.path.abspath(os.path.join(t, e)) for e in a.exclude}
+
     # -- The walk ----------------------------------------------------------
     for root, dirs, files in os.walk(t):
-        dirs[:] = [d for d in dirs if os.path.abspath(os.path.join(root, d)) != work_abs]
+        dirs[:] = [d for d in dirs
+                   if os.path.abspath(os.path.join(root, d)) != work_abs
+                   and os.path.abspath(os.path.join(root, d)) not in excluded]
+        if root == t:
+            files = [f for f in files if os.path.abspath(os.path.join(root, f)) not in excluded]
 
         rel_root = os.path.relpath(root, t)
         top = rel_root.split(os.sep)[0] if rel_root != "." else None
@@ -289,7 +302,8 @@ def main():
                  "git_remote\tgit_last_commit\tgit_dirty\tgit_ahead\n")
 
         for e in sorted(os.listdir(t), key=str.lower):
-            if e == ".DS_Store" or os.path.abspath(os.path.join(t, e)) == work_abs:
+            if e == ".DS_Store" or os.path.abspath(os.path.join(t, e)) == work_abs \
+                    or os.path.abspath(os.path.join(t, e)) in excluded:
                 continue
 
             p = os.path.join(t, e)
@@ -337,6 +351,7 @@ def main():
 
     # -- summary.json ------------------------------------------------------
     summary = {
+        "excluded": sorted(a.exclude),
         "target": t,
         "surveyed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "files": len(manifest),

@@ -91,8 +91,20 @@ def main():
 
     work_abs = os.path.abspath(a.work)
 
+    # Whatever the survey left out, leave out here too, or every file under
+    # an excluded tree would look like it appeared from nowhere.
+    try:
+        summary = json.load(open(os.path.join(a.work, "summary.json")))
+    except (OSError, ValueError):
+        summary = {}
+    excluded = {os.path.abspath(os.path.join(T, e)) for e in summary.get("excluded", [])}
+
     for root, dirs, files in os.walk(T):
-        dirs[:] = [d for d in dirs if os.path.abspath(os.path.join(root, d)) != work_abs]
+        dirs[:] = [d for d in dirs
+                   if os.path.abspath(os.path.join(root, d)) != work_abs
+                   and os.path.abspath(os.path.join(root, d)) not in excluded]
+        if root == T:
+            files = [f for f in files if os.path.abspath(os.path.join(root, f)) not in excluded]
 
         in_git = ".git" in os.path.relpath(root, T).split(os.sep)
         in_env = any(p in ENV_DIRS for p in os.path.relpath(root, T).split(os.sep))
