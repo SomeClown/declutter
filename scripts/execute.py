@@ -71,6 +71,21 @@ VAULT = "_Vault"
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _fs_is_case_insensitive(path):
+    """True when a name that differs only in case resolves to the same entry.
+
+    Probes with an existing entry's name swapped in case, so nothing is
+    created or removed to find out.
+    """
+    try:
+        for name in os.listdir(path):
+            if name.swapcase() != name:
+                return os.path.lexists(os.path.join(path, name.swapcase()))
+    except OSError:
+        pass
+    return False
+
+
 def uniq(dst):
     """Return dst, or the first "dst (n)" variant that does not already exist.
 
@@ -161,6 +176,28 @@ def main():
                 return 2
 
             rows.append((act, src, (r["destination"] or "").strip().strip("/"), r["reason"] or ""))
+
+    # On a case-insensitive filesystem (APFS and HFS+ by default on macOS)
+    # "archive" and "Archive" are the same directory. A plan that files things
+    # into Archive/ and also stages an old archive/ shell would sweep the
+    # freshly filed items into the review folder, which is exactly what
+    # happened once. Refuse any row whose source is, case-insensitively, a
+    # destination or an ancestor of one.
+    case_insensitive = _fs_is_case_insensitive(T)
+    if case_insensitive:
+        dest_prefixes = set()
+        for act, src, dest, _ in rows:
+            if act == "move" and dest:
+                parts = dest.lower().split("/")
+                for k in range(1, len(parts) + 1):
+                    dest_prefixes.add("/".join(parts[:k]))
+        for act, src, dest, _ in rows:
+            if act in ("delete", "vault", "move") and src.lower() in dest_prefixes \
+                    and not any(a2 == "move" and d2.lower() == src.lower() for a2, s2, d2, _ in rows if s2 == src):
+                out(f"ERROR: '{src}' is staged or moved by one row but is also, ignoring case, "
+                    f"a destination folder of another row; on this filesystem they are the same "
+                    f"directory. Rename one side (for example stage '{src}' in a separate run).")
+                return 2
 
     # Deepest paths first, so nested rows run before their parents move out
     # from under them. Ties break alphabetically for a stable log.

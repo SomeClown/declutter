@@ -91,6 +91,7 @@ def main():
     # -- Stage 1 and 2: probe, survey --------------------------------------
     run(f"{S}/probe.py", T, "--work", W)
     w(f"{T}/Library/app.db", b"app-managed" * 50)       # excluded tree: never inventoried
+    w(f"{T}/into-excluded.txt", b"filed into Library")   # moved INTO the excluded tree later
     run(f"{S}/survey.py", T, "--work", W, "--exclude", "Library")
     assert "Library/" not in open(f"{W}/manifest.tsv").read(), "excluded tree was inventoried"
     assert "Library" not in open(f"{W}/toplevel.tsv").read(), "excluded tree in toplevel.tsv"
@@ -123,6 +124,7 @@ def main():
         f.write("vault\tDomain Transfer.rtf\t\tEPP codes\n")
         f.write("keep\tConsent.txt\t\tnot a secret\n")
         f.write("keep\tLibrary\t\texcluded from the survey; must still be a valid row\n")
+        f.write("move\tinto-excluded.txt\tLibrary/filed\tmoved into an excluded tree; verify must follow it\n")
         f.write("move\tNest\tOld/Nest\tnests as Old/Nest/Nest; executor must warn\n")
 
     # -- Rule: a dry run changes nothing -----------------------------------
@@ -133,6 +135,17 @@ def main():
 
     # -- Rule: bad rows are rejected before anything runs ------------------
     bad = f"{W}/bad.tsv"
+
+    # A plan that files into Staging/ while staging staging/ is refused on a
+    # case-insensitive filesystem (the two names are one directory there).
+    os.makedirs(f"{T}/staging", exist_ok=True)
+    open(bad, "w").write("action\tsource\tdestination\treason\n"
+                         "move\tnotes.txt\tStaging\t\ndelete\tstaging\t\tshell\n")
+    r = run(f"{S}/execute.py", "--work", W, "--mapping", bad, "--apply", ok=False)
+    if os.path.exists(f"{T}/STAGING"):                   # case-insensitive filesystem
+        assert r.returncode == 2 and "ignoring case" in r.stdout, "case collision was not refused"
+        assert os.path.exists(f"{T}/notes.txt"), "refused plan still moved something"
+    os.rmdir(f"{T}/staging")
 
     open(bad, "w").write("action\tsource\tdestination\treason\nmove\t../escape\tX\t\n")
     r = run(f"{S}/execute.py", "--work", W, "--mapping", bad, "--apply", ok=False)

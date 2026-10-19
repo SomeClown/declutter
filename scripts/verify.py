@@ -99,12 +99,35 @@ def main():
         summary = {}
     excluded = {os.path.abspath(os.path.join(T, e)) for e in summary.get("excluded", [])}
 
-    for root, dirs, files in os.walk(T):
-        dirs[:] = [d for d in dirs
-                   if os.path.abspath(os.path.join(root, d)) != work_abs
-                   and os.path.abspath(os.path.join(root, d)) not in excluded]
-        if root == T:
-            files = [f for f in files if os.path.abspath(os.path.join(root, f)) not in excluded]
+    # Moves can land inside an excluded tree (a loose file filed into an
+    # excluded Documents/, say). Those destinations are walked explicitly so
+    # the moved files are not reported missing.
+    extra_roots = []
+    mv_path = os.path.join(a.work, "moves.tsv")
+    if excluded and os.path.exists(mv_path):
+        for line in list(open(mv_path))[1:]:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 2:
+                dst = os.path.join(T, parts[1])
+                top = os.path.abspath(os.path.join(T, parts[1].split("/")[0]))
+                if top in excluded and os.path.lexists(dst):
+                    extra_roots.append(dst)
+
+    def walk_all():
+        for root, dirs, files in os.walk(T):
+            dirs[:] = [d for d in dirs
+                       if os.path.abspath(os.path.join(root, d)) != work_abs
+                       and os.path.abspath(os.path.join(root, d)) not in excluded]
+            if root == T:
+                files = [f for f in files if os.path.abspath(os.path.join(root, f)) not in excluded]
+            yield root, dirs, files
+        for r in extra_roots:
+            if os.path.isdir(r) and not os.path.islink(r):
+                yield from os.walk(r)
+            else:
+                yield os.path.dirname(r), [], [os.path.basename(r)]
+
+    for root, dirs, files in walk_all():
 
         in_git = ".git" in os.path.relpath(root, T).split(os.sep)
         in_env = any(p in ENV_DIRS for p in os.path.relpath(root, T).split(os.sep))
