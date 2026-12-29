@@ -15,7 +15,7 @@ immediately.
         -- William S. Burroughs
 
 Usage:
-    probe.py <target> --work <workdir>
+    probe.py <target> --work <workdir> [--exclude NAME ...]
 
 Output:
     <workdir>/probe.json
@@ -75,6 +75,9 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target")
     ap.add_argument("--work", required=True, help="working directory for pipeline artifacts")
+    ap.add_argument("--exclude", action="append", default=[], metavar="NAME",
+                    help="top-level entry to leave out of the probe entirely (repeatable; "
+                         "pass the same list survey.py gets)")
     a = ap.parse_args()
 
     t = os.path.abspath(os.path.expanduser(a.target))
@@ -100,6 +103,12 @@ def main():
     try:
         entries = os.listdir(t)
         r["readable"] = True
+
+        # Excluded top-level entries are not classified and not walked. With
+        # a home directory as the target this keeps the probe out of Library,
+        # where cloud-storage folders answer a directory listing by asking
+        # the network.
+        entries = [e for e in entries if e not in a.exclude]
     except (PermissionError, FileNotFoundError, NotADirectoryError) as e:
         r["readable"] = False
         r["issues"].append(
@@ -192,6 +201,7 @@ def main():
         symlinks=sorted(links),
         mounts=sorted(mounts),
         entry_count=len(entries),
+        excluded=sorted(a.exclude),
     )
 
     # -- Count files and detect cloud-evicted ones -------------------------
@@ -206,6 +216,9 @@ def main():
 
     for root, dirs, files in os.walk(t):
         dirs[:] = [d for d in dirs if d != ".git"]
+        if root == t:
+            dirs[:] = [d for d in dirs if d not in a.exclude]
+            files = [f for f in files if f not in a.exclude]
 
         for f in files:
             try:

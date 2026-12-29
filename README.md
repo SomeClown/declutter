@@ -9,7 +9,7 @@ means "stage in a review folder for you to empty."
 
 ## Excluding app-managed trees
 
-`survey.py <target> --work <work> --exclude Library --exclude .Trash` leaves those top-level entries out of the inventory; `verify.py` reads the same list back from `summary.json`. Use it for trees the plan will never touch, such as `~/Library`, when the target is a home directory.
+`survey.py <target> --work <work> --exclude Library --exclude .Trash` leaves those top-level entries out of the inventory; `verify.py` reads the same list back from `summary.json`. `probe.py` takes the same `--exclude` list and neither walks nor classifies those entries. Use it for trees the plan will never touch, such as `~/Library`, when the target is a home directory.
 
 ## Pipeline
 

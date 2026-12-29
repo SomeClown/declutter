@@ -96,6 +96,22 @@ def main():
     assert "Library/" not in open(f"{W}/manifest.tsv").read(), "excluded tree was inventoried"
     assert "Library" not in open(f"{W}/toplevel.tsv").read(), "excluded tree in toplevel.tsv"
 
+    # The probe takes the same list: an excluded tree is neither walked nor
+    # classified. Probe into a scratch work dir so the real probe.json stays.
+    w(f"{T}/Library/.git/HEAD", b"ref: refs/heads/main")
+    W2 = tempfile.mkdtemp(prefix="declutter-probe-")
+    run(f"{S}/probe.py", T, "--work", W2)
+    whole = json.load(open(f"{W2}/probe.json"))
+    run(f"{S}/probe.py", T, "--work", W2, "--exclude", "Library")
+    part = json.load(open(f"{W2}/probe.json"))
+    shutil.rmtree(W2)
+    assert "Library" in whole["git_repos"], whole
+    assert "Library" not in part["git_repos"], "probe classified an excluded entry"
+    assert part["file_count"] == whole["file_count"] - 1, "probe walked an excluded tree"
+    assert part["entry_count"] == whole["entry_count"] - 1, part
+    assert part["excluded"] == ["Library"], part
+    os.remove(f"{T}/Library/.git/HEAD"); os.rmdir(f"{T}/Library/.git")
+
     summary = json.load(open(f"{W}/summary.json"))
     assert summary["duplicate_groups"] == 1, summary
     assert summary["secret_candidates"] >= 2, summary

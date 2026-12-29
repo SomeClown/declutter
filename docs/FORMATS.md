@@ -6,7 +6,8 @@ TSV or JSON so they can be opened in a spreadsheet or diffed.
 ## probe.json  (probe.py)
 Environment facts about the target: `readable`, `writable`, `can_create`, `icloud_synced`,
 `tcc_protected_location`, `git_repos`, `packages`, `symlinks`, `mounts`, `file_count`, `dataless_files`,
-`local_snapshots`, `time_machine_configured`, and a human-readable `issues` list.
+`local_snapshots`, `time_machine_configured`, `excluded` (the `--exclude` names, left out of every
+count and list), and a human-readable `issues` list.
 
 ## manifest.tsv  (survey.py)
     hash    size    mtime    flags    path
