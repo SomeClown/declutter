@@ -164,6 +164,7 @@ def main():
     by_hash = collections.defaultdict(list)      # hash -> [relpath, ...] for duplicate detection
     bloat = []                                   # (bytes, files, relpath) per dependency dir
     secrets = []                                 # (relpath, matched_by, size)
+    unstatable = []                              # relpath of each file listed but not stat-able
     ext_hist = collections.Counter()             # extension -> count
     year_hist = collections.Counter()            # year of mtime -> count
     total_bytes = 0
@@ -190,6 +191,24 @@ def main():
         top = rel_root.split(os.sep)[0] if rel_root != "." else None
         in_git = ".git" in rel_root.split(os.sep)
 
+        # Stat the whole directory before anything slow happens here. On an
+        # SMB share, lstat of a name the server cannot look up (Finder's
+        # "Icon\r") fails some of the time, even straight after the listing;
+        # the one such file that went missing from a manifest sat behind
+        # 10 GB of hashing. A file that cannot be stat'ed is reported, never
+        # dropped in silence.
+        stated = []
+        for f in files:
+            # Finder's per-folder metadata file is noise everywhere.
+            if f == ".DS_Store":
+                continue
+
+            p = os.path.join(root, f)
+            try:
+                stated.append((f, p, os.lstat(p)))
+            except OSError:
+                unstatable.append(os.path.relpath(p, t))
+
         # Measure each dependency directory as a whole. We still descend into
         # it below (so the manifest is complete), but its files are flagged
         # "env" and never hashed.
@@ -214,17 +233,7 @@ def main():
 
         in_env = any(part in ENV_DIRS for part in rel_root.split(os.sep))
 
-        for f in files:
-            # Finder's per-folder metadata file is noise everywhere.
-            if f == ".DS_Store":
-                continue
-
-            p = os.path.join(root, f)
-            try:
-                st = os.lstat(p)
-            except OSError:
-                continue
-
+        for f, p, st in stated:
             rel = os.path.relpath(p, t)
 
             # Flags tell verify.py how this row was recorded.
@@ -361,6 +370,7 @@ def main():
         "duplicate_extra_files": sum(len(v) - 1 for _, v in dup_groups),
         "env_bytes": sum(b[0] for b in bloat),
         "secret_candidates": len(secrets),
+        "unstatable": sorted(unstatable),
         "extensions_top": ext_hist.most_common(20),
         "years": sorted(year_hist.items()),
     }
@@ -369,6 +379,10 @@ def main():
         json.dump(summary, fh, indent=1)
 
     print(json.dumps(summary, indent=1))
+
+    if unstatable:
+        print(f"WARN: {len(unstatable)} file(s) were listed but could not be stat'ed and are "
+              "NOT in manifest.tsv; see \"unstatable\" in summary.json", file=sys.stderr)
 
 
 if __name__ == "__main__":

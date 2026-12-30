@@ -217,7 +217,215 @@ def main():
         assert forbidden not in src, f"execute.py contains {forbidden}"
 
     shutil.rmtree(tmp)
+
+    carriage_return_names()
+    listed_but_unstatable()
+    unstatable_at_verify()
+    move_into_a_moved_folder()
+    mapping_names_kept_exactly()
     print("ALL PASSED")
+
+
+# ---------------------------------------------------------------------------
+# Smaller fixtures, one rule each
+# ---------------------------------------------------------------------------
+
+def carriage_return_names():
+    """A file name may contain a carriage return; the TSVs must not split on it.
+
+    Finder marks a folder that has a custom icon with a file named "Icon\\r".
+    The survey is told to hash nothing, so every row is matched the way an
+    unreadable file on a network share is: by size and basename.
+    """
+    tmp = tempfile.mkdtemp(prefix="declutter-test-")
+    T = os.path.join(tmp, "target")
+    W = os.path.join(T, "_declutter")
+
+    w(f"{T}/Icon\r", b"icon")
+    w(f"{T}/mid\rname.txt", b"mid")                       # a lone \r is not a line ending either
+    w(f"{T}/loose/Icon\r", b"moved!")                     # moved INTO the excluded tree below
+    w(f"{T}/Library/app.db", b"app-managed")
+
+    run(f"{S}/probe.py", T, "--work", W)
+    run(f"{S}/survey.py", T, "--work", W, "--exclude", "Library", "--hash-max-mb", "0")
+
+    # Stand in for the executor: one rename, logged the way it logs them.
+    os.rename(f"{T}/loose/Icon\r", f"{T}/Library/Icon\r")
+    with open(f"{W}/moves.tsv", "w") as f:
+        f.write("source\tdestination\taction\ttime\n")
+        f.write("loose/Icon\r\tLibrary/Icon\r\tmove\t2026-01-01T00:00:00\n")
+
+    run(f"{S}/verify.py", "--work", W)
+    v = json.load(open(f"{W}/verify.json"))
+    assert v["before_files"] == 3 and v["missing"] == 0, v
+
+    shutil.rmtree(tmp)
+
+
+def listed_but_unstatable():
+    """A file the walk lists but cannot stat is reported, never dropped in silence.
+
+    A directory with read but no search permission lists its children and
+    refuses lstat on them, which is what an SMB share does, some of the time,
+    for a name its server cannot look up.
+    """
+    if os.geteuid() == 0:                                 # root can stat anything
+        return
+
+    tmp = tempfile.mkdtemp(prefix="declutter-test-")
+    T = os.path.join(tmp, "target")
+    W = os.path.join(T, "_declutter")
+
+    w(f"{T}/plain.txt", b"plain")
+    w(f"{T}/locked/inside.txt", b"inside")
+    os.chmod(f"{T}/locked", 0o444)
+    try:
+        r = run(f"{S}/survey.py", T, "--work", W)
+    finally:
+        os.chmod(f"{T}/locked", 0o755)
+
+    summary = json.load(open(f"{W}/summary.json"))
+    assert summary.get("unstatable") == ["locked/inside.txt"], summary
+    assert "WARN" in r.stderr and "unstatable" in r.stderr, r.stderr
+
+    shutil.rmtree(tmp)
+
+
+def unstatable_at_verify():
+    """A file verify can list but not stat is still there: it counts by name alone.
+
+    The survey could stat it, so it has a manifest row. Verify names it in
+    the report. A file of another name that really is gone stays missing, and
+    one unstatable file stands in for one manifest row, not for every row of
+    that name.
+    """
+    if os.geteuid() == 0:                                 # root can stat anything
+        return
+
+    tmp = tempfile.mkdtemp(prefix="declutter-test-")
+    T = os.path.join(tmp, "target")
+    W = os.path.join(T, "_declutter")
+
+    w(f"{T}/plain.txt", b"plain")
+    w(f"{T}/locked/inside.txt", b"inside")
+    w(f"{T}/other/inside.txt", b"same name, other bytes")
+
+    run(f"{S}/probe.py", T, "--work", W)
+    run(f"{S}/survey.py", T, "--work", W)
+
+    os.chmod(f"{T}/locked", 0o444)
+    try:
+        r = run(f"{S}/verify.py", "--work", W)
+        v = json.load(open(f"{W}/verify.json"))
+        assert v["missing"] == 0 and v.get("unstatable") == ["locked/inside.txt"], v
+        assert "WARN" in r.stderr and "unstatable" in r.stderr, r.stderr
+
+        os.remove(f"{T}/plain.txt")                       # a real loss, under another name
+        r = run(f"{S}/verify.py", "--work", W, ok=False)
+        v = json.load(open(f"{W}/verify.json"))
+        assert r.returncode == 1 and v["missing_sample"] == ["plain.txt"], v
+
+        os.remove(f"{T}/other/inside.txt")                # a second loss, under the same name
+        r = run(f"{S}/verify.py", "--work", W, ok=False)
+        v = json.load(open(f"{W}/verify.json"))
+        assert r.returncode == 1 and v["missing"] == 2, v
+    finally:
+        os.chmod(f"{T}/locked", 0o755)
+
+    shutil.rmtree(tmp)
+
+
+def move_into_a_moved_folder():
+    """A file moved into a folder that was itself moved is counted once.
+
+    Both destinations are inside an excluded tree, so verify walks both: the
+    folder, and the file inside it. Counted twice, the file would stand in
+    for its lost twin.
+    """
+    tmp = tempfile.mkdtemp(prefix="declutter-test-")
+    T = os.path.join(tmp, "target")
+    W = os.path.join(T, "_declutter")
+
+    w(f"{T}/twin-a.bin", b"same bytes")
+    w(f"{T}/twin-b.bin", b"same bytes")
+    w(f"{T}/Folder/keep.txt", b"keep")
+    w(f"{T}/Library/app.db", b"app-managed")
+
+    run(f"{S}/probe.py", T, "--work", W)
+    run(f"{S}/survey.py", T, "--work", W, "--exclude", "Library")
+
+    # Stand in for the executor: the folder moves, then a file moves into it.
+    os.rename(f"{T}/Folder", f"{T}/Library/Folder")
+    os.rename(f"{T}/twin-a.bin", f"{T}/Library/Folder/twin-a.bin")
+    with open(f"{W}/moves.tsv", "w") as f:
+        f.write("source\tdestination\taction\ttime\n")
+        f.write("Folder\tLibrary/Folder\tmove\t2026-01-01T00:00:00\n")
+        f.write("twin-a.bin\tLibrary/Folder/twin-a.bin\tmove\t2026-01-01T00:00:01\n")
+
+    run(f"{S}/verify.py", "--work", W)
+    v = json.load(open(f"{W}/verify.json"))
+    assert v["missing"] == 0 and v["hashed_after"] == 3, v
+
+    os.remove(f"{T}/twin-b.bin")                           # the loss a double count would hide
+    r = run(f"{S}/verify.py", "--work", W, ok=False)
+    v = json.load(open(f"{W}/verify.json"))
+    assert r.returncode == 1 and v["missing"] == 1, v
+
+    shutil.rmtree(tmp)
+
+
+def mapping_names_kept_exactly():
+    """A mapping row can name a file whose name ends in a carriage return or a space.
+
+    The executor takes the source exactly as written when that entry exists,
+    and trims it only when it does not, so a padded name still finds its file.
+    A mapping saved with CRLF line ends still reads.
+    """
+    tmp = tempfile.mkdtemp(prefix="declutter-test-")
+    T = os.path.join(tmp, "target")
+    W = os.path.join(T, "_declutter")
+
+    w(f"{T}/Icon\r", b"")
+    w(f"{T}/trail ", b"name ends in a space")
+    w(f"{T}/trail", b"the same name without the space")
+    w(f"{T}/padded.txt", b"padded in the mapping only")
+    w(f"{T}/plain.txt", b"plain")
+
+    run(f"{S}/probe.py", T, "--work", W)
+    run(f"{S}/survey.py", T, "--work", W)
+
+    with open(f"{W}/mapping.tsv", "w", newline="\n") as f:
+        f.write("action\tsource\tdestination\treason\n")
+        f.write("delete\tIcon\r\t\tfinder marker\n")
+        f.write("move\ttrail \tKept\tname ends in a space\n")
+        f.write("move\t padded.txt \tKept\tspaces the name does not have\n")
+
+    r = run(f"{S}/execute.py", "--work", W)                # dry run
+    assert "MISSING" not in r.stdout and "planned=3 errors=0" in r.stdout, r.stdout
+
+    # The carriage return is shown as an escape, so the line stays one line
+    # on a terminal and in the log.
+    assert "DELETE Icon\\r -> _Review-Before-Trash/Icon\\r\n" in r.stdout, r.stdout
+    assert b"\r" not in open(f"{W}/execute.log", "rb").read(), "raw carriage return in execute.log"
+
+    run(f"{S}/execute.py", "--work", W, "--apply")
+    for moved in ("_Review-Before-Trash/Icon\r", "Kept/trail ", "Kept/padded.txt"):
+        assert os.path.lexists(f"{T}/{moved}"), f"{moved!r} did not land"
+    assert os.path.lexists(f"{T}/trail"), "the row for 'trail ' took 'trail' instead"
+
+    run(f"{S}/verify.py", "--work", W)
+    v = json.load(open(f"{W}/verify.json"))
+    assert v["before_files"] == 5 and v["missing"] == 0, v
+
+    crlf = f"{W}/crlf.tsv"
+    with open(crlf, "w", newline="\n") as f:
+        f.write("action\tsource\tdestination\treason\r\n")
+        f.write("keep\tplain.txt\t\tstays\r\n")
+        f.write("\r\n")
+    r = run(f"{S}/execute.py", "--work", W, "--mapping", crlf)
+    assert "KEEP plain.txt" in r.stdout and "errors=0" in r.stdout, r.stdout
+
+    shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":

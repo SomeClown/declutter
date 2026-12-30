@@ -18,6 +18,11 @@ mapping.tsv is tab-separated with a header row of exactly these columns:
                  ignored for the other actions
     reason       free text, carried into the log
 
+Fields are split on tabs and rows on newlines, with no quoting. A source is
+taken exactly as written when that entry exists (Finder's "Icon\r", a name
+that ends in a space) and trimmed of surrounding whitespace only when it does
+not.
+
 Rules this script enforces no matter who wrote the mapping:
 
   * It refuses to run unless <work>/probe.json says the target is readable,
@@ -45,7 +50,6 @@ Outputs:
 """
 
 import argparse
-import csv
 import json
 import os
 import sys
@@ -143,8 +147,13 @@ def main():
         mv_log.write("source\tdestination\taction\ttime\n")
 
     def out(*s):
-        """Print a line and append it to execute.log."""
+        """Print a line and append it to execute.log.
+
+        A control character in a name (the "\\r" in Finder's "Icon\\r") is
+        written as its escape, so one decision stays one readable line.
+        """
         line = " ".join(str(x) for x in s)
+        line = "".join(c.encode("unicode_escape").decode() if c < " " or c == "\x7f" else c for c in line)
         print(line)
         log.write(line + "\n")
         log.flush()
@@ -155,17 +164,30 @@ def main():
     # the whole run with exit 2 and nothing moved.
     rows = []
 
-    with open(mapping, newline="") as fh:
-        rd = csv.DictReader(fh, delimiter="\t")
+    # Rows end at "\n" and fields at a tab, nothing else: a name can hold a
+    # carriage return (Finder's "Icon\r"), which newline="" and the csv module
+    # would both take for the end of a row.
+    with open(mapping, newline="\n") as fh:
+        fields = fh.readline().rstrip("\r\n").split("\t")
 
         need = {"action", "source", "destination", "reason"}
-        if not rd.fieldnames or not need.issubset(set(rd.fieldnames)):
+        if not need.issubset(set(fields)):
             out("ERROR: mapping header must include", sorted(need))
             return 2
 
-        for i, r in enumerate(rd, 2):          # 2 = first data line in the file
-            act = (r["action"] or "").strip().lower()
-            src = (r["source"] or "").strip().rstrip("/")
+        for i, line in enumerate(fh, 2):       # 2 = first data line in the file
+            if not line.strip("\r\n"):
+                continue
+
+            r = dict(zip(fields, line.rstrip("\n").split("\t")))
+            act = r.get("action", "").strip().lower()
+            raw = r.get("source", "").rstrip("/")
+            src = raw.strip().rstrip("/")
+
+            # A name can begin or end in whitespace. Take it exactly as
+            # written when that entry exists; trim it only when it does not.
+            if raw != src and os.path.lexists(os.path.join(T, raw)):
+                src = raw
 
             if act not in ACTIONS:
                 out(f"ERROR line {i}: unknown action '{act}'")
@@ -175,7 +197,7 @@ def main():
                 out(f"ERROR line {i}: bad source '{src}'")
                 return 2
 
-            rows.append((act, src, (r["destination"] or "").strip().strip("/"), r["reason"] or ""))
+            rows.append((act, src, r.get("destination", "").strip().strip("/"), r.get("reason", "")))
 
     # On a case-insensitive filesystem (APFS and HFS+ by default on macOS)
     # "archive" and "Archive" are the same directory. A plan that files things

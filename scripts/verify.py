@@ -5,7 +5,9 @@ verify.py -- stage 7 of the declutter pipeline.
 Prove that nothing was lost. Rescan the target, including the review and vault
 folders, and check that every file the survey recorded in manifest.tsv still
 exists somewhere: by hash when the survey recorded one, otherwise by size and
-basename. Anything unaccounted for is reported and the exit status is 1.
+basename. A file that is listed but cannot be stat'ed is still there; it counts
+by basename alone and is named in the report. Anything unaccounted for is
+reported and the exit status is 1.
 
 The manifest is the "before" picture and this script is the "after". Between
 them sits every rename the executor made, and the whole point is that the two
@@ -18,7 +20,8 @@ Usage:
     verify.py --work <workdir> [--show N]
 
 Output:
-    <workdir>/verify.json   before_files, hashed_after, missing, missing_sample
+    <workdir>/verify.json   before_files, hashed_after, missing, missing_sample,
+                            unstatable
 """
 
 import argparse
@@ -73,7 +76,9 @@ def main():
     # -- The "before" picture: manifest.tsv --------------------------------
     before = []
 
-    with open(os.path.join(a.work, "manifest.tsv")) as fh:
+    # newline="\n": a path may contain a carriage return (Finder's "Icon\r"),
+    # and the default text mode would end the line there. So would newline="".
+    with open(os.path.join(a.work, "manifest.tsv"), newline="\n") as fh:
         next(fh)                                 # header row
         for line in fh:
             h, size, mtime, flags, path = line.rstrip("\n").split("\t", 4)
@@ -88,6 +93,12 @@ def main():
     by_hash = collections.Counter()
     by_sizename = collections.Counter()
     hashed_after = 0
+
+    # A file the walk lists but lstat refuses (Finder's "Icon\r" on a network
+    # share, some of the time) exists, with no size to match on. It is counted
+    # by basename, the last and weakest match, and named in the report.
+    by_name = collections.Counter()
+    unstatable = []
 
     work_abs = os.path.abspath(a.work)
 
@@ -105,7 +116,7 @@ def main():
     extra_roots = []
     mv_path = os.path.join(a.work, "moves.tsv")
     if excluded and os.path.exists(mv_path):
-        for line in list(open(mv_path))[1:]:
+        for line in list(open(mv_path, newline="\n"))[1:]:
             parts = line.rstrip("\n").split("\t")
             if len(parts) >= 2:
                 dst = os.path.join(T, parts[1])
@@ -127,21 +138,36 @@ def main():
             else:
                 yield os.path.dirname(r), [], [os.path.basename(r)]
 
+    # A moved file can sit under two extra roots at once: its own destination
+    # and a moved folder that destination is inside. Count each path once, or
+    # the second count would stand in for a lost file with the same content.
+    seen = set()
+
     for root, dirs, files in walk_all():
 
         in_git = ".git" in os.path.relpath(root, T).split(os.sep)
         in_env = any(p in ENV_DIRS for p in os.path.relpath(root, T).split(os.sep))
 
+        # Stat the whole directory before hashing any of it, as the survey
+        # does: on a network share lstat of some names (Finder's "Icon\r")
+        # fails some of the time.
+        stated = []
         for f in files:
             if f == ".DS_Store":
                 continue
 
             p = os.path.join(root, f)
-            try:
-                st = os.lstat(p)
-            except OSError:
+            if p in seen:
                 continue
+            seen.add(p)
 
+            try:
+                stated.append((f, p, os.lstat(p)))
+            except OSError:
+                by_name[f] += 1
+                unstatable.append(os.path.relpath(p, T))
+
+        for f, p, st in stated:
             by_sizename[(st.st_size, f)] += 1
 
             # Same hashing rules as the survey, with the same 500 MB ceiling.
@@ -165,6 +191,8 @@ def main():
             by_hash[h] -= 1
         elif by_sizename[key] > 0:
             by_sizename[key] -= 1
+        elif by_name[key[1]] > 0:
+            by_name[key[1]] -= 1
         else:
             missing.append(path)
 
@@ -175,10 +203,14 @@ def main():
         "hashed_after": hashed_after,
         "missing": len(missing),
         "missing_sample": missing[:a.show],
+        "unstatable": sorted(unstatable),
     }
 
     json.dump(report, open(os.path.join(a.work, "verify.json"), "w"), indent=1)
     print(json.dumps(report, indent=1))
+    if unstatable:
+        print(f"WARN: {len(unstatable)} file(s) were listed but could not be stat'ed and count "
+              "by name alone; see \"unstatable\" in verify.json", file=sys.stderr)
 
     return 1 if missing else 0
 

@@ -37,11 +37,18 @@ so the human can confirm or rename categories first.
   and the dry run prints a `WARN` line for that shape.
 * `reason`: why, in a few words; carried into the log
 
+Fields are split on tabs and rows on newlines, with no quoting. A `source` is taken exactly as written
+when that entry exists, so a name that ends in a carriage return (Finder's `Icon\r`) or a space can be
+named; otherwise surrounding whitespace is trimmed.
+
 Rows are applied deepest path first, so `Spork/venv  delete` and `Spork  move  archive/` can coexist:
 the venv goes to the review folder before Spork moves.
 
 ## moves.tsv, execute.log  (execute.py)
 Every rename as `source  destination  action  time`. Reverse a move by renaming the destination back.
+`execute.log` writes a control character in a name as its escape (`Icon\r`); `moves.tsv` holds the exact name.
 
 ## verify.json  (verify.py)
 `before_files`, `missing`, and a sample of missing paths. `missing` must be 0.
+`unstatable` lists files the rescan could list but not stat; each of those counts by name alone,
+and verify prints a `WARN` line on stderr when there are any.
